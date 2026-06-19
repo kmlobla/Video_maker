@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>صانع الفيديو من النص</title>
+<style>
+  :root{
+    --bg:#0b0c10;
+    --panel:#15171c;
+    --ink:#f3f1ec;
+    --muted:#8b8f98;
+    --accent:#ff7a3d;
+    --accent2:#6e7bff;
+    --ok:#3ddc97;
+    --radius:14px;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--ink);
+    font-family:"Segoe UI",Tahoma,Arial,sans-serif;}
+  body{display:flex;flex-direction:column;min-height:100vh;align-items:center;
+    padding:18px 14px 40px;}
+  .wrap{width:100%;max-width:460px;}
+  h1{font-size:20px;margin:6px 0 2px;letter-spacing:.3px;}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:18px;line-height:1.5;}
+  label{display:block;font-size:13px;color:var(--muted);margin:14px 0 6px;}
+  textarea,select,input[type=text]{
+    width:100%;background:var(--panel);color:var(--ink);
+    border:1px solid #2a2d35;border-radius:var(--radius);
+    padding:12px 14px;font-size:15px;resize:vertical;font-family:inherit;
+  }
+  textarea{min-height:90px;line-height:1.5;}
+  .row{display:flex;gap:10px;}
+  .row>div{flex:1;}
+  .chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;}
+  .chip{padding:7px 12px;border-radius:20px;background:var(--panel);
+    border:1px solid #2a2d35;font-size:12.5px;color:var(--muted);cursor:pointer;
+    user-select:none;transition:.15s;}
+  .chip.active{background:linear-gradient(135deg,var(--accent),var(--accent2));
+    color:#fff;border-color:transparent;}
+  canvas{width:100%;border-radius:var(--radius);background:#000;display:block;
+    margin-top:18px;aspect-ratio:9/16;max-height:70vh;}
+  .controls{display:flex;gap:10px;margin-top:16px;}
+  button{flex:1;padding:14px;border:none;border-radius:var(--radius);
+    font-size:15px;font-weight:600;cursor:pointer;transition:.15s;}
+  #genBtn{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff;}
+  #genBtn:disabled{opacity:.5;}
+  #dlBtn{background:var(--ok);color:#06251a;display:none;}
+  .status{margin-top:12px;font-size:13px;color:var(--muted);min-height:18px;text-align:center;}
+  .progress{height:5px;border-radius:5px;background:#2a2d35;margin-top:8px;overflow:hidden;display:none;}
+  .progress > div{height:100%;width:0%;background:linear-gradient(90deg,var(--accent),var(--accent2));transition:width .2s;}
+  .note{font-size:11.5px;color:var(--muted);margin-top:16px;line-height:1.6;
+    border-top:1px solid #2a2d35;padding-top:12px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🎬 صانع الفيديو من النص</h1>
+  <p class="sub">اكتب نصك (برومبت)، اختر طابع الحركة والألوان، واحصل على فيديو 20 ثانية جاهز للتنزيل.</p>
+
+  <label>النص / البرومبت</label>
+  <textarea id="promptInput" placeholder="مثال: كل يوم خطوة جديدة نحو حلمك ✨">حلمك يبدأ بخطوة واحدة</textarea>
+
+  <label>طابع الألوان</label>
+  <div class="chips" id="themeChips">
+    <div class="chip active" data-theme="sunset">غروب 🔥</div>
+    <div class="chip" data-theme="ocean">محيط 🌊</div>
+    <div class="chip" data-theme="night">ليلي 🌙</div>
+    <div class="chip" data-theme="mint">نعناعي 🌿</div>
+    <div class="chip" data-theme="royal">ملكي 💜</div>
+  </div>
+
+  <label>نوع الحركة</label>
+  <div class="chips" id="animChips">
+    <div class="chip active" data-anim="fade">ظهور تدريجي</div>
+    <div class="chip" data-anim="slide">انزلاق</div>
+    <div class="chip" data-anim="type">كتابة آلية</div>
+    <div class="chip" data-anim="zoom">تكبير</div>
+  </div>
+
+  <label>حجم النص: <span id="fontSizeVal">64</span>px</label>
+  <input type="range" id="fontSizeSlider" min="28" max="120" value="64" style="width:100%;">
+
+  <canvas id="cv" width="720" height="1280"></canvas>
+
+  <div class="controls">
+    <button id="genBtn">▶️ إنشاء الفيديو (20 ثانية)</button>
+  </div>
+  <button id="dlBtn">⬇️ تنزيل الفيديو</button>
+  <div class="progress" id="progWrap"><div id="prog"></div></div>
+  <div class="status" id="status"></div>
+
+  <div class="note">
+    ملاحظة: هذا التطبيق يصنع فيديو حركي (نص + خلفيات متحركة) بالكامل داخل المتصفح، وليس فيديو واقعي بالذكاء الاصطناعي. يعمل بشكل أفضل على متصفح Chrome (أندرويد). على آيفون/سفاري قد لا يدعم التسجيل بشكل كامل.
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('cv');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+const DURATION = 20; // seconds
+
+const THEMES = {
+  sunset: ['#ff7a3d','#ff3d77','#2b1055'],
+  ocean:  ['#00c6ff','#0072ff','#021024'],
+  night:  ['#6e7bff','#1a1a2e','#0b0c10'],
+  mint:   ['#3ddc97','#1f9e7a','#08251c'],
+  royal:  ['#a06bff','#5b2a8c','#1a0b2e']
+};
+
+let currentTheme = 'sunset';
+let currentAnim = 'fade';
+let promptText = document.getElementById('promptInput').value;
+let fontSize = 64;
+
+const fontSizeSlider = document.getElementById('fontSizeSlider');
+const fontSizeVal = document.getElementById('fontSizeVal');
+fontSizeSlider.addEventListener('input', e=>{
+  fontSize = parseInt(e.target.value,10);
+  fontSizeVal.textContent = fontSize;
+  drawFrame(0);
+});
+
+document.querySelectorAll('#themeChips .chip').forEach(c=>{
+  c.onclick=()=>{
+    document.querySelectorAll('#themeChips .chip').forEach(x=>x.classList.remove('active'));
+    c.classList.add('active'); currentTheme=c.dataset.theme; drawFrame(0);
+  };
+});
+document.querySelectorAll('#animChips .chip').forEach(c=>{
+  c.onclick=()=>{
+    document.querySelectorAll('#animChips .chip').forEach(x=>x.classList.remove('active'));
+    c.classList.add('active'); currentAnim=c.dataset.anim; drawFrame(0);
+  };
+});
+document.getElementById('promptInput').addEventListener('input', e=>{
+  promptText = e.target.value; drawFrame(0);
+});
+
+// split text into lines/words for sequencing
+function getSegments(){
+  const words = promptText.trim().split(/\s+/).filter(Boolean);
+  if(words.length===0) return ['...'];
+  // group into chunks of ~3 words for nicer pacing
+  const segs=[];
+  for(let i=0;i<words.length;i+=3){
+    segs.push(words.slice(i,i+3).join(' '));
+  }
+  return segs.length?segs:[promptText];
+}
+
+function lerp(a,b,t){return a+(b-a)*t;}
+function hexToRgb(h){h=h.replace('#','');return [parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)];}
+function rgbToCss(r,g,b){return `rgb(${r|0},${g|0},${b|0})`;}
+
+// particles for ambient motion
+let particles = Array.from({length:40},()=>({
+  x:Math.random()*W, y:Math.random()*H, r:Math.random()*3+1,
+  vy:Math.random()*0.4+0.1, vx:(Math.random()-0.5)*0.3
+}));
+
+function drawBackground(t, colors){
+  const [c1,c2,c3] = colors.map(hexToRgb);
+  const angle = t*0.3;
+  const grad = ctx.createLinearGradient(
+    W/2 + Math.cos(angle)*W/2, H/2 + Math.sin(angle)*H/2,
+    W/2 - Math.cos(angle)*W/2, H/2 - Math.sin(angle)*H/2
+  );
+  grad.addColorStop(0, rgbToCss(...c1));
+  grad.addColorStop(0.5, rgbToCss(...c2));
+  grad.addColorStop(1, rgbToCss(...c3));
+  ctx.fillStyle = grad;
+  ctx.fillRect(0,0,W,H);
+
+  // ambient particles
+  ctx.save();
+  particles.forEach(p=>{
+    p.y -= p.vy*4; p.x += p.vx*2;
+    if(p.y < -10) p.y = H+10;
+    if(p.x < -10) p.x = W+10;
+    if(p.x > W+10) p.x = -10;
+    ctx.beginPath();
+    ctx.fillStyle = 'rgba(255,255,255,0.25)';
+    ctx.arc(p.x,p.y,p.r,0,Math.PI*2);
+    ctx.fill();
+  });
+  ctx.restore();
+
+  // soft vignette
+  const vg = ctx.createRadialGradient(W/2,H/2,H*0.2,W/2,H/2,H*0.75);
+  vg.addColorStop(0,'rgba(0,0,0,0)');
+  vg.addColorStop(1,'rgba(0,0,0,0.45)');
+  ctx.fillStyle=vg;
+  ctx.fillRect(0,0,W,H);
+}
+
+function wrapText(text, maxWidth){
+  const words = text.split(' ');
+  let lines=[]; let line='';
+  words.forEach(w=>{
+    const test=line?line+' '+w:w;
+    if(ctx.measureText(test).width>maxWidth && line){
+      lines.push(line); line=w;
+    } else line=test;
+  });
+  if(line) lines.push(line);
+  return lines;
+}
+
+function drawFrame(timeSec){
+  const colors = THEMES[currentTheme];
+  drawBackground(timeSec, colors);
+
+  const segs = getSegments();
+  const perSeg = DURATION/segs.length;
+  let idx = Math.min(segs.length-1, Math.floor(timeSec/perSeg));
+  const localT = (timeSec - idx*perSeg)/perSeg; // 0..1 within segment
+  const text = segs[idx];
+
+  ctx.textAlign='center';
+  ctx.textBaseline='middle';
+  ctx.font = `700 ${fontSize}px "Segoe UI", Tahoma, Arial, sans-serif`;
+  ctx.fillStyle = '#fff';
+  ctx.shadowColor='rgba(0,0,0,0.5)';
+  ctx.shadowBlur=20;
+
+  const lines = wrapText(text, W*0.86);
+  const lineHeight = fontSize*1.25;
+  const totalH = lines.length*lineHeight;
+  let startY = H/2 - totalH/2 + lineHeight/2;
+
+  let opacity=1, offsetX=0, offsetY=0, scale=1;
+  const ease = Math.min(1, localT/0.25); // entrance over first 25% of segment
+  const fadeOutEase = localT>0.85 ? 1-((localT-0.85)/0.15) : 1;
+
+  if(currentAnim==='fade'){
+    opacity = ease*fadeOutEase;
+  } else if(currentAnim==='slide'){
+    opacity = ease*fadeOutEase;
+    offsetY = (1-ease)*60;
+  } else if(currentAnim==='zoom'){
+    opacity = ease*fadeOutEase;
+    scale = 0.7+ease*0.3;
+  } else if(currentAnim==='type'){
+    opacity = fadeOutEase;
+  }
+
+  ctx.globalAlpha = Math.max(0,Math.min(1,opacity));
+  ctx.save();
+  ctx.translate(W/2, H/2);
+  ctx.scale(scale,scale);
+  ctx.translate(-W/2, -H/2);
+
+  if(currentAnim==='type'){
+    const charsTotal = text.length;
+    const visChars = Math.floor(Math.min(1,localT/0.6)*charsTotal);
+    const visText = text.slice(0, visChars);
+    const visLines = wrapText(visText, W*0.86);
+    visLines.forEach((l,i)=>{
+      ctx.fillText(l, W/2, startY + i*lineHeight + offsetY);
+    });
+  } else {
+    lines.forEach((l,i)=>{
+      ctx.fillText(l, W/2, startY + i*lineHeight + offsetY);
+    });
+  }
+  ctx.restore();
+  ctx.globalAlpha=1;
+  ctx.shadowBlur=0;
+
+  // progress bar at bottom
+  ctx.fillStyle='rgba(255,255,255,0.15)';
+  ctx.fillRect(W*0.1, H-40, W*0.8, 4);
+  ctx.fillStyle='rgba(255,255,255,0.9)';
+  ctx.fillRect(W*0.1, H-40, W*0.8*(timeSec/DURATION), 4);
+}
+
+drawFrame(0);
+
+// --- Recording ---
+const genBtn = document.getElementById('genBtn');
+const dlBtn = document.getElementById('dlBtn');
+const statusEl = document.getElementById('status');
+const progWrap = document.getElementById('progWrap');
+const prog = document.getElementById('prog');
+let videoUrl=null;
+
+genBtn.onclick = async ()=>{
+  if(!('MediaRecorder' in window)){
+    statusEl.textContent='متصفحك لا يدعم تسجيل الفيديو. جرّب Chrome على أندرويد.';
+    return;
+  }
+  genBtn.disabled=true;
+  dlBtn.style.display='none';
+  progWrap.style.display='block';
+  statusEl.textContent='جاري إنشاء الفيديو...';
+
+  const stream = canvas.captureStream(30);
+  let mimeType = 'video/webm;codecs=vp9';
+  if(!MediaRecorder.isTypeSupported(mimeType)) mimeType='video/webm;codecs=vp8';
+  if(!MediaRecorder.isTypeSupported(mimeType)) mimeType='video/webm';
+
+  const recorder = new MediaRecorder(stream, {mimeType, videoBitsPerSecond: 4_000_000});
+  const chunks=[];
+  recorder.ondataavailable = e=>{ if(e.data.size>0) chunks.push(e.data); };
+
+  const startTime = performance.now();
+  let rafId;
+
+  function loop(){
+    const elapsed = (performance.now()-startTime)/1000;
+    if(elapsed>=DURATION){
+      prog.style.width='100%';
+      recorder.stop();
+      return;
+    }
+    drawFrame(elapsed);
+    prog.style.width = (elapsed/DURATION*100)+'%';
+    rafId = requestAnimationFrame(loop);
+  }
+
+  recorder.onstop = ()=>{
+    cancelAnimationFrame(rafId);
+    const blob = new Blob(chunks, {type:'video/webm'});
+    videoUrl = URL.createObjectURL(blob);
+    dlBtn.style.display='block';
+    dlBtn.onclick = ()=>{
+      const a=document.createElement('a');
+      a.href=videoUrl; a.download='video-20s.webm';
+      document.body.appendChild(a); a.click(); a.remove();
+    };
+    statusEl.textContent='✅ تم! الفيديو جاهز للتنزيل.';
+    genBtn.disabled=false;
+    progWrap.style.display='none';
+  };
+
+  recorder.start();
+  loop();
+};
+</script>
+</body>
+</html>
